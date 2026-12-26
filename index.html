@@ -158,16 +158,30 @@
             </div>
 
             <!-- Right: Default Click Action -->
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <label class="flex items-center gap-1.5 text-[11px] text-slate-300 bg-surface-950 border border-slate-700/80 rounded-md px-2 py-1.5 cursor-pointer select-none hover:border-indigo-500/40 transition" title="Convert .ts stream URLs to .m3u8 before playing or copying">
+                    <input type="checkbox" id="hlsSwapToggle" class="rounded border-slate-700 bg-surface-900 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-0">
+                    <span>HLS (.m3u8)</span>
+                </label>
+
+                <label class="flex items-center gap-1.5 text-[11px] text-slate-300 bg-surface-950 border border-slate-700/80 rounded-md px-2 py-1.5 cursor-pointer select-none hover:border-indigo-500/40 transition" title="Pass AppleCoreMedia User-Agent header where supported (e.g. Web Video Caster)">
+                    <input type="checkbox" id="uaHeaderToggle" class="rounded border-slate-700 bg-surface-900 text-indigo-600 focus:ring-indigo-500 focus:ring-offset-0">
+                    <span class="hidden sm:inline">AppleCoreMedia UA</span>
+                    <span class="sm:hidden">UA</span>
+                </label>
+
                 <span class="text-[11px] text-slate-400 hidden sm:inline">On Click:</span>
                 <select id="defaultActionSelect"
-                    class="bg-surface-950 border border-indigo-500/40 rounded-md px-2.5 py-1.5 text-xs text-indigo-200 focus:outline-none focus:border-indigo-500 font-medium">
-                    <option value="m3u">Download .m3u Shortcut (VLC)</option>
-                    <option value="vlc">Open Protocol: vlc://</option>
-                    <option value="potplayer">Open Protocol: potplayer://</option>
-                    <option value="iina">Open Protocol: iina://</option>
+                    class="bg-surface-950 border border-indigo-500/40 rounded-md px-2.5 py-1.5 text-xs text-indigo-200 focus:outline-none focus:border-indigo-500 font-medium max-w-[230px]">
+                    <option value="m3u">Download .m3u Shortcut (VLC - PC)</option>
+                    <option value="wvc">Web Video Caster (wvc-x-callback://)</option>
+                    <option value="vlc_mobile">VLC Mobile (vlc-x-callback://)</option>
+                    <option value="outplayer">OutPlayer (iOS)</option>
+                    <option value="infuse">Infuse (iOS)</option>
+                    <option value="nplayer">nPlayer (iOS)</option>
+                    <option value="android_intent">Android Intent (VLC / Chooser)</option>
                     <option value="copy">Copy Stream URL</option>
-                    <option value="preview">Built-in Mini Player (HLS)</option>
+                    <option value="preview">Built-in HLS Preview</option>
                 </select>
             </div>
         </div>
@@ -290,9 +304,13 @@
                     <i data-lucide="download" class="w-3.5 h-3.5"></i>
                     <span>.m3u Shortcut</span>
                 </button>
+                <button id="drawerWvcBtn" class="flex-1 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-medium px-3 py-2 rounded-md flex items-center justify-center gap-1.5 transition">
+                    <i data-lucide="cast" class="w-3.5 h-3.5"></i>
+                    <span>Web Video Cast</span>
+                </button>
                 <button id="drawerVlcBtn" class="flex-1 bg-surface-800 hover:bg-surface-700 border border-slate-700 text-slate-200 text-xs font-medium px-3 py-2 rounded-md flex items-center justify-center gap-1.5 transition">
                     <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-                    <span>Open vlc://</span>
+                    <span>VLC Mobile</span>
                 </button>
             </div>
         </div>
@@ -321,6 +339,9 @@
             const STORAGE_FAVS = 'xtream_lite_favs_v1';
             const STORAGE_CREDS = 'xtream_lite_creds_v1';
             const STORAGE_ACTION = 'xtream_lite_action_v1';
+            const STORAGE_HLS_SWAP = 'xtream_lite_hls_swap_v1';
+            const STORAGE_UA_HEADER = 'xtream_lite_ua_header_v1';
+            const APPLE_CORE_MEDIA_UA = 'AppleCoreMedia/1.0.0.20L563 (Apple TV; U; CPU OS 16_5 like Mac OS X; en_us)';
 
             // --- DOM Elements ---
             const els = {
@@ -342,6 +363,8 @@
                 favFilterBtn: document.getElementById('favFilterBtn'),
                 visibleCount: document.getElementById('visibleCount'),
                 totalCount: document.getElementById('totalCount'),
+                hlsSwapToggle: document.getElementById('hlsSwapToggle'),
+                uaHeaderToggle: document.getElementById('uaHeaderToggle'),
                 defaultActionSelect: document.getElementById('defaultActionSelect'),
                 listContainer: document.getElementById('listContainer'),
                 dropOverlay: document.getElementById('dropOverlay'),
@@ -362,6 +385,7 @@
                 playerUrlInput: document.getElementById('playerUrlInput'),
                 playerCopyUrlBtn: document.getElementById('playerCopyUrlBtn'),
                 drawerM3uBtn: document.getElementById('drawerM3uBtn'),
+                drawerWvcBtn: document.getElementById('drawerWvcBtn'),
                 drawerVlcBtn: document.getElementById('drawerVlcBtn'),
                 toastContainer: document.getElementById('toastContainer'),
             };
@@ -382,6 +406,9 @@
                     if (savedAction && els.defaultActionSelect.querySelector(`option[value="${savedAction}"]`)) {
                         els.defaultActionSelect.value = savedAction;
                     }
+
+                    els.hlsSwapToggle.checked = localStorage.getItem(STORAGE_HLS_SWAP) === '1';
+                    els.uaHeaderToggle.checked = localStorage.getItem(STORAGE_UA_HEADER) === '1';
 
                     const savedCreds = JSON.parse(localStorage.getItem(STORAGE_CREDS) || 'null');
                     if (savedCreds && savedCreds.serverUrl) {
@@ -727,25 +754,54 @@
             }
 
             // --- Playback & External Player Actions ---
+            function resolveStreamUrl(rawUrl) {
+                if (!rawUrl) return rawUrl;
+                if (els.hlsSwapToggle && els.hlsSwapToggle.checked) {
+                    return rawUrl.replace(/\.ts(\?.*)?$/i, '.m3u8$1');
+                }
+                return rawUrl;
+            }
+
             function triggerAction(ch, action) {
+                const streamUrl = resolveStreamUrl(ch.url);
+                const useUa = els.uaHeaderToggle && els.uaHeaderToggle.checked;
+
                 switch (action) {
                     case 'm3u':
-                        downloadM3uShortcut(ch);
+                        downloadM3uShortcut({ ...ch, url: streamUrl });
                         break;
-                    case 'vlc':
-                        openProtocol(ch.url, 'vlc://');
+                    case 'wvc': {
+                        let wvcUrl = `wvc-x-callback://open?url=${encodeURIComponent(streamUrl)}&title=${encodeURIComponent(ch.name)}`;
+                        if (useUa) {
+                            wvcUrl += `&header=${encodeURIComponent(`User-Agent:${APPLE_CORE_MEDIA_UA}`)}`;
+                        }
+                        openProtocol(wvcUrl, '', 'Web Video Caster');
                         break;
-                    case 'potplayer':
-                        openProtocol(ch.url, 'potplayer://');
+                    }
+                    case 'vlc_mobile':
+                        openProtocol(`vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(streamUrl)}`, '', 'VLC Mobile');
                         break;
-                    case 'iina':
-                        openProtocol(`iina://weblink?url=${encodeURIComponent(ch.url)}`, '');
+                    case 'outplayer':
+                        openProtocol(`outplayer://${streamUrl}`, '', 'OutPlayer');
                         break;
+                    case 'infuse':
+                        openProtocol(`infuse://x-callback-url/play?url=${encodeURIComponent(streamUrl)}`, '', 'Infuse');
+                        break;
+                    case 'nplayer':
+                        openProtocol(`nplayer-${streamUrl}`, '', 'nPlayer');
+                        break;
+                    case 'android_intent': {
+                        const withoutScheme = streamUrl.replace(/^https?:\/\//i, '');
+                        const scheme = /^https:\/\//i.test(streamUrl) ? 'https' : 'http';
+                        const intentUrl = `intent://${withoutScheme}#Intent;action=android.intent.action.VIEW;type=video/*;scheme=${scheme};end`;
+                        openProtocol(intentUrl, '', 'Android Player');
+                        break;
+                    }
                     case 'copy':
-                        copyText(ch.url, `Copied URL: ${ch.name}`);
+                        copyText(streamUrl, `Copied URL: ${ch.name}`);
                         break;
                     case 'preview':
-                        openPreviewDrawer(ch);
+                        openPreviewDrawer({ ...ch, url: streamUrl });
                         break;
                 }
             }
@@ -765,10 +821,10 @@
                 showToast(`Downloaded ${safeName}.m3u`, 'success');
             }
 
-            function openProtocol(url, prefix) {
+            function openProtocol(url, prefix, label = 'external player') {
                 const target = prefix ? `${prefix}${url}` : url;
                 window.location.href = target;
-                showToast(`Launching ${prefix || 'external player'}...`, 'info');
+                showToast(`Launching ${label}...`, 'info');
             }
 
             function copyText(text, msg = 'Copied to clipboard') {
@@ -802,11 +858,8 @@
                 }
 
                 const video = els.hlsVideo;
-                video.pause();
-                video.removeAttribute('src');
-
-                if (Hls.isSupported() && ch.url.includes('.m3u8')) {
-                    hlsInstance = new Hls({ maxBufferLength: 10 });
+                if (window.Hls && Hls.isSupported() && ch.url.includes('.m3u8')) {
+                    hlsInstance = new Hls();
                     hlsInstance.loadSource(ch.url);
                     hlsInstance.attachMedia(video);
                     hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -882,18 +935,26 @@
                     onlyFavorites = !onlyFavorites;
                     if (onlyFavorites) {
                         els.favFilterBtn.classList.add('bg-amber-500/15', 'border-amber-500/50', 'text-amber-300');
-                        els.favFilterBtn.classList.remove('bg-surface-950', 'border-slate-700/80', 'text-slate-400');
+                        els.favFilterBtn.classList.remove('text-slate-400', 'border-slate-700/80');
                     } else {
                         els.favFilterBtn.classList.remove('bg-amber-500/15', 'border-amber-500/50', 'text-amber-300');
-                        els.favFilterBtn.classList.add('bg-surface-950', 'border-slate-700/80', 'text-slate-400');
+                        els.favFilterBtn.classList.add('text-slate-400', 'border-slate-700/80');
                     }
                     applyFilters(true);
                 });
 
-                // Default Action persistence
+                // Default Action & Toggle persistence
                 els.defaultActionSelect.addEventListener('change', () => {
                     localStorage.setItem(STORAGE_ACTION, els.defaultActionSelect.value);
                     showToast('Default click action updated', 'info');
+                });
+                els.hlsSwapToggle.addEventListener('change', () => {
+                    localStorage.setItem(STORAGE_HLS_SWAP, els.hlsSwapToggle.checked ? '1' : '0');
+                    showToast(els.hlsSwapToggle.checked ? 'HLS (.m3u8) swap enabled' : 'HLS (.m3u8) swap disabled', 'info');
+                });
+                els.uaHeaderToggle.addEventListener('change', () => {
+                    localStorage.setItem(STORAGE_UA_HEADER, els.uaHeaderToggle.checked ? '1' : '0');
+                    showToast(els.uaHeaderToggle.checked ? 'AppleCoreMedia UA enabled' : 'AppleCoreMedia UA disabled', 'info');
                 });
 
                 // Load More
@@ -943,16 +1004,19 @@
                 // Drawer controls
                 els.closePlayerBtn.addEventListener('click', closePreviewDrawer);
                 els.playerCopyUrlBtn.addEventListener('click', () => {
-                    if (currentPreviewChannel) copyText(currentPreviewChannel.url);
+                    if (currentPreviewChannel) copyText(resolveStreamUrl(currentPreviewChannel.url));
                 });
                 els.playerOpenVlcBtn.addEventListener('click', () => {
-                    if (currentPreviewChannel) downloadM3uShortcut(currentPreviewChannel);
+                    if (currentPreviewChannel) triggerAction(currentPreviewChannel, 'm3u');
                 });
                 els.drawerM3uBtn.addEventListener('click', () => {
-                    if (currentPreviewChannel) downloadM3uShortcut(currentPreviewChannel);
+                    if (currentPreviewChannel) triggerAction(currentPreviewChannel, 'm3u');
+                });
+                els.drawerWvcBtn.addEventListener('click', () => {
+                    if (currentPreviewChannel) triggerAction(currentPreviewChannel, 'wvc');
                 });
                 els.drawerVlcBtn.addEventListener('click', () => {
-                    if (currentPreviewChannel) openProtocol(currentPreviewChannel.url, 'vlc://');
+                    if (currentPreviewChannel) triggerAction(currentPreviewChannel, 'vlc_mobile');
                 });
 
                 // Drag & Drop .m3u anywhere on window
